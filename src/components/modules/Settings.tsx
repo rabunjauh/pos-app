@@ -626,6 +626,15 @@ export const SettingsModule: React.FC = () => {
             <FileSpreadsheet className="h-4 w-4 text-emerald-600" /> Export
             Metode Pembayaran (CSV)
           </button>
+
+          <a
+            href="/api/export/excel"
+            download
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition-colors cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+            <span>Export Semua Data ke Excel (.xlsx)</span>
+          </a>
         </div>
       </div>
 
