@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Plus,
   Edit2,
@@ -10,6 +10,9 @@ import {
   Tag,
   CreditCard,
   Package,
+  Download,
+  FileSpreadsheet,
+  Loader2,
 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 
@@ -30,17 +33,53 @@ interface PaymentMethodItem {
   name: string;
 }
 
-export const Settings: React.FC = () => {
+const exportToCSV = (filename: string, rows: object[]) => {
+  if (!rows || !rows.length) return;
+  const separator = ",";
+  const keys = Object.keys(rows[0]);
+  const csvContent =
+    keys.join(separator) +
+    "\n" +
+    rows
+      .map((row: any) =>
+        keys
+          .map((k) => {
+            let cell = row[k] === null || row[k] === undefined ? "" : row[k];
+            cell =
+              cell instanceof Date ? cell.toLocaleString() : cell.toString();
+            cell = cell.replace(/"/g, '""');
+            if (cell.search(/("|,|\n)/g) >= 0) cell = `"${cell}"`;
+            return cell;
+          })
+          .join(separator),
+      )
+      .join("\n");
+
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const link = document.createElement("a");
+  if (link.download !== undefined) {
+    const url = URL.createObjectURL(blob);
+    link.setAttribute("href", url);
+    link.setAttribute(
+      "download",
+      `${filename}_${new Date().toISOString().split("T")[0]}.csv`,
+    );
+    link.style.visibility = "hidden";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+};
+
+export const SettingsModule: React.FC = () => {
+  const [isLoading, setIsLoading] = useState(true);
+
   // 1. State Uang Kembalian (Float)
   const [floatAmount, setFloatAmount] = useState<number>(500000);
   const [isSavedFloat, setIsSavedFloat] = useState<boolean>(false);
 
   // 2. State Master Item & Harga Produk
-  const [products, setProducts] = useState<ProductItem[]>([
-    { id: "1", name: "Wanpaku Sandwich Original", price: 13000 },
-    { id: "2", name: "Salad Original", price: 25000 },
-    { id: "3", name: "Mini Croissant", price: 8000 },
-  ]);
+  const [products, setProducts] = useState<ProductItem[]>([]);
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductItem | null>(
     null,
@@ -48,14 +87,7 @@ export const Settings: React.FC = () => {
   const [productForm, setProductForm] = useState({ name: "", price: "" });
 
   // 3. State Master Kategori Transaksi
-  const [categories, setCategories] = useState<CategoryItem[]>([
-    { id: "1", name: "Penjualan Aktual", type: "Pemasukan" },
-    { id: "2", name: "Piutang Dagang", type: "Pemasukan" },
-    { id: "3", name: "Lebih Bayar", type: "Pemasukan" },
-    { id: "4", name: "Belanja Bahan Baku", type: "Pengeluaran" },
-    { id: "5", name: "Operasional Toko", type: "Pengeluaran" },
-    { id: "6", name: "Makanan Tidak Laku", type: "Pengeluaran" },
-  ]);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<CategoryItem | null>(
     null,
@@ -69,20 +101,50 @@ export const Settings: React.FC = () => {
   });
 
   // 4. State Master Metode Pembayaran
-  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodItem[]>([
-    { id: "1", name: "Cash" },
-    { id: "2", name: "Gopay" },
-    { id: "3", name: "Transfer Rekening" },
-  ]);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodItem[]>([]);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [editingPayment, setEditingPayment] =
     useState<PaymentMethodItem | null>(null);
   const [paymentForm, setPaymentForm] = useState({ name: "" });
 
-  // Handlers Uang Kembalian
-  const handleSaveFloat = () => {
-    setIsSavedFloat(true);
-    setTimeout(() => setIsSavedFloat(false), 2000);
+  // 🔍 Fetch Data Awal dari Database Supabase
+  useEffect(() => {
+    fetchSettingsData();
+  }, []);
+
+  const fetchSettingsData = async () => {
+    setIsLoading(true);
+    try {
+      const res = await fetch("/api/settings");
+      const json = await res.json();
+      if (res.ok && json.success) {
+        setFloatAmount(json.data.floatAmount);
+        setProducts(json.data.products || []);
+        setCategories(json.data.categories || []);
+        setPaymentMethods(json.data.paymentMethods || []);
+      }
+    } catch (err) {
+      console.error("Gagal memuat settings data:", err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Handlers Uang Kembalian (Float)
+  const handleSaveFloat = async () => {
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "saveFloat", payload: { floatAmount } }),
+      });
+      if (res.ok) {
+        setIsSavedFloat(true);
+        setTimeout(() => setIsSavedFloat(false), 2000);
+      }
+    } catch (err) {
+      console.error("Gagal menyimpan float:", err);
+    }
   };
 
   // Handlers Produk
@@ -97,35 +159,59 @@ export const Settings: React.FC = () => {
     setIsProductModalOpen(true);
   };
 
-  const handleSaveProduct = (e: React.FormEvent) => {
+  const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!productForm.name || !productForm.price) return;
 
-    if (editingProduct) {
-      setProducts(
-        products.map((p) =>
-          p.id === editingProduct.id
-            ? {
-                ...p,
-                name: productForm.name,
-                price: parseFloat(productForm.price) || 0,
-              }
-            : p,
-        ),
-      );
-    } else {
-      const newProd: ProductItem = {
-        id: Date.now().toString(),
-        name: productForm.name,
-        price: parseFloat(productForm.price) || 0,
-      };
-      setProducts([...products, newProd]);
+    try {
+      if (editingProduct) {
+        const res = await fetch("/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            entity: "product",
+            id: editingProduct.id,
+            payload: productForm,
+          }),
+        });
+        const json = await res.json();
+        if (res.ok && json.success) {
+          setProducts(
+            products.map((p) => (p.id === editingProduct.id ? json.data : p)),
+          );
+        }
+      } else {
+        const res = await fetch("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "createProduct",
+            payload: productForm,
+          }),
+        });
+        const json = await res.json();
+        if (res.ok && json.success) {
+          setProducts([json.data, ...products]);
+        }
+      }
+      setIsProductModalOpen(false);
+    } catch (err) {
+      console.error("Gagal menyimpan produk:", err);
     }
-    setIsProductModalOpen(false);
   };
 
-  const handleDeleteProduct = (id: string) => {
-    setProducts(products.filter((p) => p.id !== id));
+  const handleDeleteProduct = async (id: string) => {
+    if (!confirm("Apakah Anda yakin ingin menghapus produk ini?")) return;
+    try {
+      const res = await fetch(`/api/settings?entity=product&id=${id}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setProducts(products.filter((p) => p.id !== id));
+      }
+    } catch (err) {
+      console.error("Gagal menghapus produk:", err);
+    }
   };
 
   // Handlers Kategori Transaksi
@@ -140,31 +226,61 @@ export const Settings: React.FC = () => {
     setIsCategoryModalOpen(true);
   };
 
-  const handleSaveCategory = (e: React.FormEvent) => {
+  const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!categoryForm.name) return;
 
-    if (editingCategory) {
-      setCategories(
-        categories.map((c) =>
-          c.id === editingCategory.id
-            ? { ...c, name: categoryForm.name, type: categoryForm.type }
-            : c,
-        ),
-      );
-    } else {
-      const newCat: CategoryItem = {
-        id: Date.now().toString(),
-        name: categoryForm.name,
-        type: categoryForm.type,
-      };
-      setCategories([...categories, newCat]);
+    try {
+      if (editingCategory) {
+        const res = await fetch("/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            entity: "category",
+            id: editingCategory.id,
+            payload: categoryForm,
+          }),
+        });
+        const json = await res.json();
+        if (res.ok && json.success) {
+          setCategories(
+            categories.map((c) =>
+              c.id === editingCategory.id ? json.data : c,
+            ),
+          );
+        }
+      } else {
+        const res = await fetch("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "createCategory",
+            payload: categoryForm,
+          }),
+        });
+        const json = await res.json();
+        if (res.ok && json.success) {
+          setCategories([json.data, ...categories]);
+        }
+      }
+      setIsCategoryModalOpen(false);
+    } catch (err) {
+      console.error("Gagal menyimpan kategori:", err);
     }
-    setIsCategoryModalOpen(false);
   };
 
-  const handleDeleteCategory = (id: string) => {
-    setCategories(categories.filter((c) => c.id !== id));
+  const handleDeleteCategory = async (id: string) => {
+    if (!confirm("Apakah Anda yakin ingin menghapus kategori ini?")) return;
+    try {
+      const res = await fetch(`/api/settings?entity=category&id=${id}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setCategories(categories.filter((c) => c.id !== id));
+      }
+    } catch (err) {
+      console.error("Gagal menghapus kategori:", err);
+    }
   };
 
   // Handlers Metode Pembayaran
@@ -179,29 +295,74 @@ export const Settings: React.FC = () => {
     setIsPaymentModalOpen(true);
   };
 
-  const handleSavePayment = (e: React.FormEvent) => {
+  const handleSavePayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!paymentForm.name) return;
 
-    if (editingPayment) {
-      setPaymentMethods(
-        paymentMethods.map((p) =>
-          p.id === editingPayment.id ? { ...p, name: paymentForm.name } : p,
-        ),
-      );
-    } else {
-      const newPm: PaymentMethodItem = {
-        id: Date.now().toString(),
-        name: paymentForm.name,
-      };
-      setPaymentMethods([...paymentMethods, newPm]);
+    try {
+      if (editingPayment) {
+        const res = await fetch("/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            entity: "payment",
+            id: editingPayment.id,
+            payload: paymentForm,
+          }),
+        });
+        const json = await res.json();
+        if (res.ok && json.success) {
+          setPaymentMethods(
+            paymentMethods.map((p) =>
+              p.id === editingPayment.id ? json.data : p,
+            ),
+          );
+        }
+      } else {
+        const res = await fetch("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "createPayment",
+            payload: paymentForm,
+          }),
+        });
+        const json = await res.json();
+        if (res.ok && json.success) {
+          setPaymentMethods([json.data, ...paymentMethods]);
+        }
+      }
+      setIsPaymentModalOpen(false);
+    } catch (err) {
+      console.error("Gagal menyimpan metode pembayaran:", err);
     }
-    setIsPaymentModalOpen(false);
   };
 
-  const handleDeletePayment = (id: string) => {
-    setPaymentMethods(paymentMethods.filter((p) => p.id !== id));
+  const handleDeletePayment = async (id: string) => {
+    if (!confirm("Apakah Anda yakin ingin menghapus metode pembayaran ini?"))
+      return;
+    try {
+      const res = await fetch(`/api/settings?entity=payment&id=${id}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setPaymentMethods(paymentMethods.filter((p) => p.id !== id));
+      }
+    } catch (err) {
+      console.error("Gagal menghapus metode pembayaran:", err);
+    }
   };
+
+  if (isLoading) {
+    return (
+      <div className="flex h-64 items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-emerald-600" />
+        <span className="ml-2 text-sm font-semibold text-slate-600">
+          Memuat data dari database Supabase...
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -237,8 +398,9 @@ export const Settings: React.FC = () => {
         </div>
       </div>
 
+      {/* 2, 3, 4. Grid Master Data */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* 2. Master Item & Harga Product */}
+        {/* Master Item & Harga Product */}
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
@@ -258,44 +420,50 @@ export const Settings: React.FC = () => {
             </div>
 
             <div className="space-y-2">
-              {products.map((product) => (
-                <div
-                  key={product.id}
-                  className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 p-3 hover:bg-slate-100/80"
-                >
-                  <div>
-                    <p className="font-semibold text-sm text-slate-800">
-                      {product.name}
-                    </p>
-                    <p className="text-xs font-medium text-emerald-600">
-                      Rp {product.price.toLocaleString("id-ID")}
-                    </p>
+              {products.length === 0 ? (
+                <p className="text-xs text-slate-400 py-4 text-center">
+                  Belum ada produk
+                </p>
+              ) : (
+                products.map((product) => (
+                  <div
+                    key={product.id}
+                    className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 p-3 hover:bg-slate-100/80"
+                  >
+                    <div>
+                      <p className="font-semibold text-sm text-slate-800">
+                        {product.name}
+                      </p>
+                      <p className="text-xs font-medium text-emerald-600">
+                        Rp {product.price.toLocaleString("id-ID")}
+                      </p>
+                    </div>
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenProductModal(product)}
+                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg"
+                        title="Edit"
+                      >
+                        <Edit2 className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteProduct(product.id)}
+                        className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
+                        title="Hapus"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenProductModal(product)}
-                      className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg"
-                      title="Edit"
-                    >
-                      <Edit2 className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteProduct(product.id)}
-                      className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
-                      title="Hapus"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
         </div>
 
-        {/* 3. Master Kategori Transaksi */}
+        {/* Master Kategori Transaksi */}
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
@@ -313,50 +481,56 @@ export const Settings: React.FC = () => {
             </div>
 
             <div className="space-y-2">
-              {categories.map((category) => (
-                <div
-                  key={category.id}
-                  className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 p-3 hover:bg-slate-100/80"
-                >
-                  <div>
-                    <p className="font-semibold text-sm text-slate-800">
-                      {category.name}
-                    </p>
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                        category.type === "Pemasukan"
-                          ? "bg-emerald-100 text-emerald-700"
-                          : "bg-rose-100 text-rose-700"
-                      }`}
-                    >
-                      {category.type}
-                    </span>
+              {categories.length === 0 ? (
+                <p className="text-xs text-slate-400 py-4 text-center">
+                  Belum ada kategori
+                </p>
+              ) : (
+                categories.map((category) => (
+                  <div
+                    key={category.id}
+                    className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 p-3 hover:bg-slate-100/80"
+                  >
+                    <div>
+                      <p className="font-semibold text-sm text-slate-800">
+                        {category.name}
+                      </p>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                          category.type === "Pemasukan"
+                            ? "bg-emerald-100 text-emerald-700"
+                            : "bg-rose-100 text-rose-700"
+                        }`}
+                      >
+                        {category.type}
+                      </span>
+                    </div>
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCategoryModal(category)}
+                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg"
+                        title="Edit"
+                      >
+                        <Edit2 className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCategory(category.id)}
+                        className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
+                        title="Hapus"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenCategoryModal(category)}
-                      className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg"
-                      title="Edit"
-                    >
-                      <Edit2 className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteCategory(category.id)}
-                      className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
-                      title="Hapus"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
         </div>
 
-        {/* 4. Master Metode Pembayaran */}
+        {/* Master Metode Pembayaran */}
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
@@ -374,36 +548,84 @@ export const Settings: React.FC = () => {
             </div>
 
             <div className="space-y-2">
-              {paymentMethods.map((pm) => (
-                <div
-                  key={pm.id}
-                  className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 p-3 hover:bg-slate-100/80"
-                >
-                  <p className="font-semibold text-sm text-slate-800">
-                    {pm.name}
-                  </p>
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenPaymentModal(pm)}
-                      className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg"
-                      title="Edit"
-                    >
-                      <Edit2 className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeletePayment(pm.id)}
-                      className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
-                      title="Hapus"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+              {paymentMethods.length === 0 ? (
+                <p className="text-xs text-slate-400 py-4 text-center">
+                  Belum ada metode pembayaran
+                </p>
+              ) : (
+                paymentMethods.map((pm) => (
+                  <div
+                    key={pm.id}
+                    className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 p-3 hover:bg-slate-100/80"
+                  >
+                    <p className="font-semibold text-sm text-slate-800">
+                      {pm.name}
+                    </p>
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPaymentModal(pm)}
+                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg"
+                        title="Edit"
+                      >
+                        <Edit2 className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePayment(pm.id)}
+                        className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
+                        title="Hapus"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* 5. Section Backup Data System (Export CSV) */}
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="flex items-center gap-2 border-b border-slate-200 pb-3 mb-4">
+          <Download className="h-5 w-5 text-emerald-600" />
+          <h2 className="text-lg font-bold text-slate-800">
+            Backup Data Sistem (Export CSV)
+          </h2>
+        </div>
+        <p className="text-xs text-slate-500 mb-4">
+          Unduh salinan cadangan data master dan riwayat transaksi dalam format
+          CSV untuk diarsipkan atau dibuka di Excel.
+        </p>
+        <div className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={() => exportToCSV("backup_master_produk", products)}
+            className="flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-emerald-600" /> Export Data
+            Produk (CSV)
+          </button>
+          <button
+            type="button"
+            onClick={() => exportToCSV("backup_kategori_transaksi", categories)}
+            className="flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-emerald-600" /> Export
+            Kategori Transaksi (CSV)
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              exportToCSV("backup_metode_pembayaran", paymentMethods)
+            }
+            className="flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-emerald-600" /> Export
+            Metode Pembayaran (CSV)
+          </button>
         </div>
       </div>
 
@@ -573,3 +795,6 @@ export const Settings: React.FC = () => {
     </div>
   );
 };
+
+export { SettingsModule as Settings };
+export default SettingsModule;

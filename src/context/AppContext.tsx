@@ -10,7 +10,7 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider = ({ children }: { children: React.ReactNode }) => {
-  const [period, setPeriod] = useState("2026-11");
+  const [period, setPeriod] = useState("2026-12");
 
   return (
     <AppContext.Provider value={{ period, setPeriod }}>
