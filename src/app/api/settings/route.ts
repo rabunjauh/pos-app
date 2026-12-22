@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 
+function getTodayWIB(): string {
+  return new Date().toLocaleDateString("en-CA", {
+    timeZone: "Asia/Jakarta",
+  });
+}
+
 export async function GET() {
   try {
     const [settingFloat, products, categories, paymentMethods] =
@@ -56,10 +62,20 @@ export async function POST(request: Request) {
     }
 
     if (action === "createProduct") {
+      const newPrice = parseFloat(payload.price) || 0;
+      const todayWIB = getTodayWIB();
+      const effectiveDate = new Date(`${todayWIB}T00:00:00.000Z`);
+
       const item = await prisma.product.create({
         data: {
           name: payload.name,
-          price: parseFloat(payload.price) || 0,
+          price: newPrice,
+          priceHistories: {
+            create: {
+              price: newPrice,
+              effectiveDate,
+            },
+          },
         },
       });
       return NextResponse.json({ success: true, data: item });
@@ -103,15 +119,84 @@ export async function PUT(request: Request) {
     const body = await request.json();
     const { entity, id, payload } = body;
 
+    if (!id || !entity) {
+      return NextResponse.json(
+        { success: false, error: "ID dan Entitas wajib diisi" },
+        { status: 400 },
+      );
+    }
+
     if (entity === "product") {
-      const item = await prisma.product.update({
-        where: { id },
-        data: {
-          name: payload.name,
-          price: parseFloat(payload.price) || 0,
+      const newPrice = parseFloat(payload.price) || 0;
+      const todayWIB = getTodayWIB();
+      const effectiveDate = new Date(`${todayWIB}T00:00:00.000Z`);
+
+      const result = await prisma.$transaction(
+        async (tx) => {
+          const existingProduct = await tx.product.findUnique({
+            where: { id },
+            include: { priceHistories: true },
+          });
+
+          if (!existingProduct) {
+            return null;
+          }
+
+          const updated = await tx.product.update({
+            where: { id },
+            data: {
+              name: payload.name,
+              price: newPrice,
+            },
+          });
+
+          if (existingProduct.price !== newPrice) {
+            // Perubahan pertama kali: kunci harga lama agar berlaku untuk seluruh tanggal sebelumnya
+            if (existingProduct.priceHistories.length === 0) {
+              await tx.productPriceHistory.create({
+                data: {
+                  productId: id,
+                  price: existingProduct.price,
+                  effectiveDate: new Date("2000-01-01T00:00:00.000Z"),
+                },
+              });
+            }
+
+            // Jika harga sudah pernah diubah di tanggal hari ini (WIB), update baris hari ini agar tidak menumpuk
+            const existingTodayHistory = existingProduct.priceHistories.find(
+              (h) =>
+                new Date(h.effectiveDate).getTime() === effectiveDate.getTime(),
+            );
+
+            if (existingTodayHistory) {
+              await tx.productPriceHistory.update({
+                where: { id: existingTodayHistory.id },
+                data: { price: newPrice },
+              });
+            } else {
+              await tx.productPriceHistory.create({
+                data: {
+                  productId: id,
+                  price: newPrice,
+                  effectiveDate,
+                },
+              });
+            }
+          }
+
+          return updated;
         },
-      });
-      return NextResponse.json({ success: true, data: item });
+        { maxWait: 10000, timeout: 15000 },
+      );
+
+      if (!result) {
+        return NextResponse.json(
+          { success: false, error: "Produk tidak ditemukan" },
+          { status: 404 },
+        );
+      }
+
+      return NextResponse.json({ success: true, data: result });
     }
 
     if (entity === "category") {

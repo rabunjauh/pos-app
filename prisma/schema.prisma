@@ -33,6 +33,7 @@ model TransactionCategory {
 model OperationalExpense {
   id            String   @id @default(uuid())
   date          DateTime @default(now())
+  period        String?
   category      String
   description   String?
   paymentMethod String   @default("Tunai")
@@ -69,17 +70,30 @@ model Setting {
   @@map("settings")
 }
 
-
 model Product {
-  id        String   @id @default(uuid())
-  name      String
-  price     Float
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id             String                @id @default(uuid())
+  name           String
+  category       String?
+  price          Float
+  stock          Int?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  priceHistories ProductPriceHistory[]
 
   @@map("products")
 }
 
+model ProductPriceHistory {
+  id            String   @id @default(uuid())
+  productId     String
+  product       Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  price         Float
+  effectiveDate DateTime // Tanggal mulai berlaku (00:00:00.000Z)
+  createdAt     DateTime @default(now())
+
+  @@index([productId, effectiveDate])
+  @@map("product_price_history")
+}
 
 model Category {
   id        String   @id @default(uuid())
@@ -90,7 +104,6 @@ model Category {
 
   @@map("categories")
 }
-
 
 model PaymentMethod {
   id        String   @id @default(uuid())
@@ -103,16 +116,16 @@ model PaymentMethod {
 
 // Model Utama Rekap Penjualan Harian
 model SalesRecord {
-  id              String           @id @default(uuid())
-  date            DateTime         @unique @default(now())
-  initialFloat    Float            @default(0)
-  totalRevenue    Float            @default(0)
-  netIncome       Float            @default(0)
-  cashAmount      Float            @default(0)
-  cashlessAmount  Float            @default(0)
+  id              String            @id @default(uuid())
+  date            DateTime          @unique @default(now())
+  initialFloat    Float             @default(0)
+  totalRevenue    Float             @default(0)
+  netIncome       Float             @default(0)
+  cashAmount      Float             @default(0)
+  cashlessAmount  Float             @default(0)
   notes           String?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
   details         SalesDetail[]
   adjustments     SalesAdjustment[]
 
