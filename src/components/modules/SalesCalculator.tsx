@@ -262,15 +262,19 @@ export const SalesCalculator: React.FC = () => {
       const newRem = field === "remainingQty" ? val : current.remainingQty;
       const newSold = Math.max(0, newInit - newRem);
 
+      // Pertahankan harga & nama historis yang sudah tersimpan pada tanggal tersebut
+      const effectivePrice = current.price ?? product.price;
+      const effectiveName = current.name || product.name;
+
       const updatedState: ItemCalcState = {
         ...current,
-        name: product.name,
-        price: product.price,
+        name: effectiveName,
+        price: effectivePrice,
         initialQty: newInit,
         remainingQty: newRem,
         soldQty: newSold,
-        potentialAmount: newInit * product.price,
-        actualAmount: newSold * product.price,
+        potentialAmount: newInit * effectivePrice,
+        actualAmount: newSold * effectivePrice,
       };
 
       const nextItemStates = { ...prev, [product.id]: updatedState };
@@ -548,7 +552,23 @@ export const SalesCalculator: React.FC = () => {
   };
 
   // --- PENGURUTAN GRID PRODUK: ITEM DENGAN TOTAL QTY > 0 DI PALING ATAS ---
-  const sortedProducts = [...products].sort((a, b) => {
+  // Tetap sertakan produk historis yang tersimpan di tanggal ini meski sudah dihapus dari Master
+  const productMap = new Map<string, ProductItem>();
+  products.forEach((p) => productMap.set(p.id, p));
+  Object.values(itemStates).forEach((st) => {
+    if (
+      !productMap.has(st.productId) &&
+      (st.initialQty > 0 || st.remainingQty > 0 || st.soldQty > 0)
+    ) {
+      productMap.set(st.productId, {
+        id: st.productId,
+        name: st.name,
+        price: st.price,
+      });
+    }
+  });
+
+  const sortedProducts = Array.from(productMap.values()).sort((a, b) => {
     const stateA = itemStates[a.id];
     const stateB = itemStates[b.id];
     const hasQtyA = (stateA?.initialQty || 0) > 0 ? 1 : 0;
@@ -768,6 +788,9 @@ export const SalesCalculator: React.FC = () => {
           >
             {sortedProducts.map((product) => {
               const state = itemStates[product.id] || {
+                productId: product.id,
+                name: product.name,
+                price: product.price,
                 initialQty: 0,
                 remainingQty: 0,
                 soldQty: 0,
@@ -776,6 +799,11 @@ export const SalesCalculator: React.FC = () => {
               };
 
               const isActiveItem = state.initialQty > 0;
+              const masterProduct = products.find((p) => p.id === product.id);
+              const isDeletedProduct = !masterProduct;
+              const hasDifferentPrice = Boolean(
+                masterProduct && state.price !== masterProduct.price,
+              );
 
               return (
                 <div
@@ -793,11 +821,22 @@ export const SalesCalculator: React.FC = () => {
                   >
                     <div>
                       <h4 className="font-bold text-sm text-slate-900">
-                        {product.name}
+                        {state.name}
                       </h4>
                       <p className="text-xs font-semibold text-emerald-600">
-                        Rp {product.price.toLocaleString("id-ID")}
+                        Rp {state.price.toLocaleString("id-ID")}
                       </p>
+                      {hasDifferentPrice && masterProduct && (
+                        <p className="text-[10px] font-medium text-amber-600">
+                          Harga historis (Master saat ini: Rp{" "}
+                          {masterProduct.price.toLocaleString("id-ID")})
+                        </p>
+                      )}
+                      {isDeletedProduct && (
+                        <p className="text-[10px] font-medium text-amber-600">
+                          Item historis (sudah dihapus dari Master)
+                        </p>
+                      )}
                     </div>
                     <span
                       className={`text-[10px] font-extrabold px-2 py-0.5 rounded ${
